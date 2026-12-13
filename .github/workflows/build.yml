@@ -32,8 +32,9 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # Runner par Android SDK pehle se installed hai (ANDROID_HOME), bas licenses accept karo
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       # Zip me gradlew (wrapper) nahi hai, isliye Gradle 8.9 khud install hoga (AGP 8.7.3 ke liye)
       - name: Set up Gradle
