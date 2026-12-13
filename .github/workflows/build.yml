@@ -1,68 +1,59 @@
-name: Navipay Android APK Release
+name: Navipay APK Builder
 
 on:
   push:
-    tags:
-      - "v*"
-
+    branches:
+      - main
   workflow_dispatch:
-    inputs:
-      tag_name:
-        description: "Release tag (example: v1.0.0)"
-        required: false
-        type: string
 
 permissions:
   contents: write
 
 jobs:
   build:
-    name: Build Navipay APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup JDK 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Gradle 8.9
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
 
-      - name: Find and extract Navipay ZIP
+      - name: Extract Navipay ZIP
         shell: bash
         run: |
           set -euo pipefail
 
-          ZIP_FILE="Navipay_Source_Project.zip"
+          ZIP_FILE="Navipayyupi.zip"
 
           if [ ! -f "$ZIP_FILE" ]; then
-            echo "Expected ZIP not found: $ZIP_FILE"
-            echo "Upload Navipay_Source_Project.zip to repository root."
+            echo "ERROR: Navipayyupi.zip not found in repository root"
             exit 1
           fi
 
-          mkdir -p extracted
+          mkdir extracted
           unzip -q "$ZIP_FILE" -d extracted
 
-          PROJECT_FILE=$(find extracted -type f \
-            -name settings.gradle.kts -print -quit)
+          SETTINGS=$(find extracted -name settings.gradle.kts -type f -print -quit)
 
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "Android Gradle project not found inside ZIP."
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: settings.gradle.kts not found"
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          PROJECT_DIR="$(dirname "$SETTINGS")"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Project found at: $PROJECT_DIR"
+          echo "Project detected: $PROJECT_DIR"
 
       - name: Build APK
         run: |
@@ -70,34 +61,28 @@ jobs:
           cd "$PROJECT_DIR"
           gradle --no-daemon clean assembleDebug
 
-      - name: Prepare APK
-        shell: bash
+      - name: Check APK
         run: |
           set -euo pipefail
 
           APK=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" \
-            -type f -name "*.apk" -print -quit)
+            -name "*.apk" -type f -print -quit)
 
-          if [ -z "$APK" ]; then
-            echo "APK was not generated."
-            exit 1
-          fi
-
+          test -n "$APK"
           mkdir -p release
           cp "$APK" release/Navipay.apk
 
-      - name: Upload APK as workflow artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Navipay-APK
           path: release/Navipay.apk
-          if-no-files-found: error
 
-      - name: Publish GitHub Release
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name || format('build-{0}', github.run_number) }}
-          name: Navipay Android APK
-          generate_release_notes: true
+          tag_name: build-${{ github.run_number }}
+          name: Navipay Build ${{ github.run_number }}
           files: release/Navipay.apk
+          make_latest: true
           
