@@ -44,7 +44,17 @@ jobs:
 
       - name: Build debug APK
         working-directory: ${{ env.PROJECT_DIR }}
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: |
+          # Maven Central kabhi kabhi 429 (rate limit) deta hai, isliye 5 baar retry
+          for i in 1 2 3 4 5; do
+            echo "=== Build attempt $i ==="
+            if gradle assembleDebug --no-daemon --stacktrace; then
+              exit 0
+            fi
+            echo "Build failed, retrying after $((i*40))s..."
+            sleep $((i*40))
+          done
+          exit 1
 
       - name: Rename APK
         run: |
