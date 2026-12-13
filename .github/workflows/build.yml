@@ -21,7 +21,6 @@ jobs:
           echo "Using zip: $ZIP"
           mkdir -p extracted
           unzip -q -o "$ZIP" -d extracted
-          # zip ke andar Navipay/ folder hai -> gradle project ka root dhundo
           PROJECT_DIR=$(dirname "$(find extracted -name settings.gradle.kts -not -path '*/node_modules/*' | head -n 1)")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Project dir: $PROJECT_DIR"
@@ -36,41 +35,80 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
-      # Zip me gradlew (wrapper) nahi hai, isliye Gradle 8.9 khud install hoga (AGP 8.7.3 ke liye)
+      # Zip me gradlew nahi hai, isliye Gradle 8.9 khud install hoga (AGP 8.7.3 ke liye)
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
 
-      - name: Build debug APK
+      # OPTIONAL: apni khud ki keystore GitHub Secrets me daalo to wo use hogi.
+      # Secrets: NAVIPAY_KEYSTORE_BASE64, NAVIPAY_KEYSTORE_PASSWORD, NAVIPAY_KEY_ALIAS, NAVIPAY_KEY_PASSWORD
+      # Na ho to zip me di gayi demo keystore use hoti hai.
+      - name: Use custom keystore if secrets are set
+        env:
+          KS_B64: ${{ secrets.NAVIPAY_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.NAVIPAY_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.NAVIPAY_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.NAVIPAY_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/custom.jks"
+            echo "NAVIPAY_KEYSTORE=$RUNNER_TEMP/custom.jks" >> "$GITHUB_ENV"
+            echo "NAVIPAY_KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+            echo "NAVIPAY_KEY_ALIAS=$KS_ALIAS" >> "$GITHUB_ENV"
+            echo "NAVIPAY_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+            echo "Using custom keystore from secrets"
+          else
+            echo "No custom keystore secrets; using bundled demo keystore"
+          fi
+
+      - name: Run unit tests
+        working-directory: ${{ env.PROJECT_DIR }}
+        continue-on-error: true
+        run: gradle testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Build debug + signed release APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          # Maven Central kabhi kabhi 429 (rate limit) deta hai, isliye 5 baar retry
+          # Sirf network/rate-limit (429) errors par retry hota hai. Code ke compile error par turant fail.
           for i in 1 2 3 4 5; do
             echo "=== Build attempt $i ==="
-            if gradle assembleDebug --no-daemon --stacktrace; then
-              exit 0
+            if gradle assembleDebug assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log; then
+              if [ "${PIPESTATUS[0]}" -eq 0 ]; then exit 0; fi
             fi
-            echo "Build failed, retrying after $((i*40))s..."
-            sleep $((i*40))
+            if grep -qE "Received status code 429|Could not GET|Could not HEAD|Connection reset|timed out|Read timed out" build.log; then
+              echo "Network problem, retrying after $((i*40))s..."
+              sleep $((i*40))
+            else
+              echo "::error::Build failed (not a network problem). Check the errors above (lines starting with 'e: file://')."
+              grep -E "^e: " build.log || true
+              exit 1
+            fi
           done
           exit 1
 
-      - name: Rename APK
+      - name: Collect APKs
         run: |
-          APK=$(find "$PROJECT_DIR" -name "app-debug.apk" | head -n 1)
-          cp "$APK" Navipay-debug.apk
+          cp "$(find "$PROJECT_DIR" -name 'app-release.apk' | head -n 1)" Navipay-release.apk
+          cp "$(find "$PROJECT_DIR" -name 'app-debug.apk' | head -n 1)" Navipay-debug.apk
+          ls -la *.apk
 
-      - name: Upload APK as artifact
+      - name: Upload APKs as artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Navipay-debug-apk
-          path: Navipay-debug.apk
+          name: Navipay-apks
+          path: |
+            Navipay-release.apk
+            Navipay-debug.apk
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-build${{ github.run_number }}
-          name: Navipay v1.0.0 (build ${{ github.run_number }})
-          body: "Navipay Demo debug APK. Demo app - no real money is transferred."
-          files: Navipay-debug.apk
+          tag_name: v2.0.0-build${{ github.run_number }}
+          name: Navipay v2.0.0 (build ${{ github.run_number }})
+          body: |
+            Navipay Demo - signed release APK + debug APK.
+            Demo app - no real money is transferred.
+          files: |
+            Navipay-release.apk
+            Navipay-debug.apk
