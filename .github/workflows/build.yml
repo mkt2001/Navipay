@@ -1,52 +1,29 @@
-name: Navipay APK Builder
-
-on:
-  push:
-    branches:
-      - main
-  workflow_dispatch:
-
-permissions:
-  contents: write
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.9"
-
       - name: Extract Navipay ZIP
         shell: bash
         run: |
           set -euo pipefail
 
-          ZIP_FILE="Navipayyupi.zip"
+          mapfile -t ZIP_FILES < <(
+            find . -maxdepth 1 -type f -iname "*.zip"
+          )
 
-          if [ ! -f "$ZIP_FILE" ]; then
-            echo "ERROR: Navipayyupi.zip not found in repository root"
+          if [ "${#ZIP_FILES[@]}" -ne 1 ]; then
+            echo "ERROR: Repository root must contain exactly one ZIP file."
+            printf '%s\n' "${ZIP_FILES[@]}"
             exit 1
           fi
 
-          mkdir extracted
+          ZIP_FILE="${ZIP_FILES[0]}"
+          echo "Found ZIP: $ZIP_FILE"
+
+          mkdir -p extracted
           unzip -q "$ZIP_FILE" -d extracted
 
-          SETTINGS=$(find extracted -name settings.gradle.kts -type f -print -quit)
+          SETTINGS=$(find extracted -type f \
+            -name settings.gradle.kts -print -quit)
 
           if [ -z "$SETTINGS" ]; then
-            echo "ERROR: settings.gradle.kts not found"
+            echo "ERROR: settings.gradle.kts not found inside ZIP"
             exit 1
           fi
 
@@ -54,35 +31,4 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
           echo "Project detected: $PROJECT_DIR"
-
-      - name: Build APK
-        run: |
-          set -euo pipefail
-          cd "$PROJECT_DIR"
-          gradle --no-daemon clean assembleDebug
-
-      - name: Check APK
-        run: |
-          set -euo pipefail
-
-          APK=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" \
-            -name "*.apk" -type f -print -quit)
-
-          test -n "$APK"
-          mkdir -p release
-          cp "$APK" release/Navipay.apk
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Navipay-APK
-          path: release/Navipay.apk
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.run_number }}
-          name: Navipay Build ${{ github.run_number }}
-          files: release/Navipay.apk
-          make_latest: true
           
